@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make site data: Learning Pathway Planner</title>
+<style>
+  body { font-family: "IBM Plex Sans", -apple-system, "Segoe UI", Arial, sans-serif; color: #252525; background: #F4F4F4; margin: 0; padding: 40px 20px; line-height: 1.55; }
+  main { max-width: 680px; margin: 0 auto; background: #fff; border: 1px solid #DCDCDC; border-radius: 24px; padding: 28px 32px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 24px 0 6px; }
+  .bar { height: 4px; background: #444444; margin: -28px -32px 22px; border-radius: 24px 24px 0 0; }
+  ol { padding-left: 20px; }
+  button, .pick { background: #5E5E5E; color: #fff; border: 0; border-radius: 999px; padding: 11px 22px; font-size: 15px; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #result { margin-top: 18px; padding: 14px 20px; border-radius: 24px; display: none; }
+  #result.ok { display: block; background: #F4F4F4; border: 1px solid #BBBBBB; }
+  #result.bad { display: block; background: #F1F1F1; border: 1px solid #A7A7A7; }
+  code { background: #EDEDED; padding: 1px 5px; border-radius: 999px; font-family: inherit; }
+  .note { font-size: 13px; color: #626262; }
+</style>
+</head>
+<body>
+<main>
+  <div class="bar"></div>
+  <h1>Make site data</h1>
+  <p>This page turns <code>dataset.xlsx</code> into <code>site-data.js</code>, the file the website reads. Learners never get the Excel file itself.</p>
+  <h2>How to use it</h2>
+  <ol>
+    <li>Edit and save <code>dataset.xlsx</code> as usual.</li>
+    <li>Press <strong>Choose dataset.xlsx</strong> below and pick the file.</li>
+    <li>Your browser saves a new <code>site-data.js</code>, usually in your Downloads folder.</li>
+    <li>Upload <code>site-data.js</code> to the server, replacing the old one. Do not upload <code>dataset.xlsx</code>.</li>
+    <li>Open the site with <code>?check</code> at the end of the address to check for problems.</li>
+  </ol>
+  <p><input type="file" id="file" accept=".xlsx" hidden><button id="pick" disabled>Choose dataset.xlsx</button></p>
+  <div id="result" role="status"></div>
+  <h2>What goes into site-data.js</h2>
+  <p class="note">Only the sheets the site reads. The Read Me, Column Guide, and Dropdown Lists sheets are left out. Email addresses in any column whose heading contains "Email" are encoded, so they are not plain text in the file. Encoding stops casual reading and email-collecting robots, but it is not encryption. Nothing leaves your computer: this page works offline.</p>
+</main>
+<script src="../vendor/xlsx.full.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var SKIP = ['read me', 'column guide', 'dropdown lists'];
+  var pick = document.getElementById('pick'), input = document.getElementById('file'), out = document.getElementById('result');
+  function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function encodeEmail(v) {
+    var bytes = new TextEncoder().encode(v.split('').reverse().join('')), bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return 'enc:' + btoa(bin);
+  }
+  function today() {
+    return new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+  function show(ok, html) { out.className = ok ? 'ok' : 'bad'; out.innerHTML = html; }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+
+  function build(wb, fileName) {
+    var sheets = {}, emails = 0, programmes = 0;
+    wb.SheetNames.forEach(function (name) {
+      if (SKIP.indexOf(norm(name)) !== -1) return;
+      var rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: false, blankrows: true });
+      while (rows.length && !rows[rows.length - 1].some(function (c) { return String(c).trim(); })) rows.pop();
+      if (!rows.length) return;
+      var emailCols = [];
+      rows[0].forEach(function (h, i) { if (/email/i.test(h)) emailCols.push(i); });
+      rows.slice(1).forEach(function (r) {
+        emailCols.forEach(function (i) {
+          var v = String(r[i] || '').trim();
+          if (v && v.indexOf('@') !== -1) { r[i] = encodeEmail(v); emails++; }
+        });
+      });
+      if (norm(name) === 'programme index') programmes = rows.slice(1).filter(function (r) { return r.some(function (c) { return String(c).trim(); }); }).length;
+      sheets[name] = rows;
+    });
+    if (!Object.keys(sheets).some(function (n) { return norm(n) === 'programme index'; })) {
+      throw new Error('This file has no "Programme Index" sheet, so it does not look like the right dataset.');
+    }
+    var data = { source: 'dataset.xlsx', updated: today(), sheets: sheets };
+    var text = '/* Made from ' + fileName.replace(/\*\//g, '') + ' on ' + data.updated + ' by private/make-site-data.html. Do not edit by hand: edit dataset.xlsx and make this file again. */\n' +
+      'window.ROADMAP_DATA = ' + JSON.stringify(data) + ';\n';
+    return { text: text, programmes: programmes, emails: emails, sheetCount: Object.keys(sheets).length };
+  }
+
+  if (typeof XLSX === 'undefined') {
+    show(false, 'This page could not load its spreadsheet reader. Keep this page inside the <code>private</code> folder, next to the <code>vendor</code> folder, and open it again.');
+    return;
+  }
+  pick.disabled = false;
+  pick.addEventListener('click', function () { input.value = ''; input.click(); });
+  input.addEventListener('change', function () {
+    var f = input.files && input.files[0];
+    if (!f) return;
+    f.arrayBuffer().then(function (buf) {
+      var res = build(XLSX.read(buf, { type: 'array' }), f.name);
+      var blob = new Blob([res.text], { type: 'text/javascript' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'site-data.js';
+      document.body.appendChild(a); a.click(); a.remove();
+      window.ROADMAP_LAST_BUILD = res.text;
+      show(true, '<strong>Done.</strong> site-data.js has been saved. It has ' + res.sheetCount + ' sheets and ' + res.programmes + ' programme rows, and ' + res.emails + ' email address' + (res.emails === 1 ? ' was' : 'es were') + ' encoded. Now upload it to the server, replacing the old one.');
+    }).catch(function (e) {
+      show(false, '<strong>That did not work.</strong> ' + esc(e.message || e) + ' Check that you picked dataset.xlsx and that it is saved as an Excel workbook (.xlsx).');
+    });
+  });
+})();
+</script>
+</body>
+</html>

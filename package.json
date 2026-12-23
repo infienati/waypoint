@@ -1,0 +1,9 @@
+{
+  "name": "waypoint",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Learning Pathway Planner. The build turns dataset.xlsx into site-data.js and puts the public files in dist/.",
+  "scripts": {
+    "build": "node build-site.js"
+  }
+}
